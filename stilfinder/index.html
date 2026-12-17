@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stilfinder – Kaffeemühle München</title>
+<meta name="description" content="Wischen Sie durch Fotos von Dächern, Fassaden, Fenstern und Räumen, und der Stilfinder ermittelt Ihren Haus- und Einrichtungsstil samt Platz 2 und 3 – mit Hochglanz-Lookbook.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..800;1,6..96,400..700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Start -->
+<section id="intro" class="screen">
+  <div class="intro-hero">
+    <div class="intro-text">
+      <p class="kicker">Neubau Einfamilienhaus · Kaffeemühle · München</p>
+      <h1>Welcher Stil<br>wird Ihr Zuhause?</h1>
+      <p class="lead">Wischen Sie durch echte Fotos aus elf Kategorien – vom Dach bis zum Bad. Nach rund 90 Bildern kennt der Stilfinder Ihren Stil, Ihren Platz&nbsp;2 und&nbsp;3 und erstellt ein Lookbook, das Sie Ihrem Architekten in die Hand drücken können.</p>
+      <div class="intro-actions">
+        <button id="start" class="btn primary">Los geht’s</button>
+        <button id="resume" class="btn ghost" hidden>Weitermachen</button>
+        <button id="reset" class="btn link" hidden>Neu beginnen</button>
+      </div>
+      <ul class="how">
+        <li><b>→</b> gefällt mir</li>
+        <li><b>←</b> gefällt mir nicht</li>
+        <li><b>↑</b> liebe ich</li>
+        <li><b>↓</b> Bild passt nicht (zählt nicht)</li>
+      </ul>
+      <p class="small" id="netinfo">Fotos werden live aus Openverse und Wikimedia Commons geladen (Creative-Commons-Lizenzen, Urheber werden genannt).</p>
+    </div>
+    <div class="intro-art" aria-hidden="true">
+      <svg viewBox="0 0 400 420" class="house">
+        <rect x="0" y="372" width="400" height="48" class="ground"/>
+        <polygon points="70,170 200,92 330,170" class="roof"/>
+        <rect x="88" y="170" width="224" height="202" class="wall"/>
+        <rect x="88" y="262" width="224" height="6" class="cornice"/>
+        <g class="win">
+          <rect x="112" y="192" width="44" height="54"/><rect x="178" y="192" width="44" height="54"/><rect x="244" y="192" width="44" height="54"/>
+          <rect x="112" y="290" width="44" height="60"/><rect x="244" y="290" width="44" height="60"/>
+        </g>
+        <rect x="182" y="292" width="36" height="80" class="door"/>
+        <rect x="190" y="112" width="20" height="40" class="chim"/>
+      </svg>
+      <div class="chips">
+        <span>Dach</span><span>Fassade</span><span>Fenster</span><span>Eingang</span><span>Garten</span><span>Wohnen</span><span>Essen</span><span>Küche</span><span>Schlafen</span><span>Kinder</span><span>Bad</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Wischen -->
+<section id="swipe" class="screen" hidden>
+  <header class="bar">
+    <button class="brand" id="home" title="Zur Startseite">Stilfinder</button>
+    <div class="progress" id="progress" aria-label="Fortschritt je Kategorie"></div>
+    <button id="toProfile" class="btn small" disabled>Profil</button>
+  </header>
+  <div class="stage">
+    <div class="cat-head">
+      <h2 id="catLabel">Fassade</h2>
+      <p id="catHint">Material, Farbe, Gliederung</p>
+    </div>
+    <div class="deck" id="deck">
+      <div class="loading" id="loading"><div class="spinner"></div><p id="loadMsg">Bilder werden geladen …</p></div>
+    </div>
+    <div class="controls">
+      <button class="ctl undo" id="bUndo" title="Zurück (Z)" aria-label="Letzte Bewertung zurücknehmen">↺</button>
+      <button class="ctl nope" id="bNope" title="Gefällt mir nicht (←)" aria-label="Gefällt mir nicht">✕</button>
+      <button class="ctl love" id="bLove" title="Liebe ich (↑)" aria-label="Liebe ich">★</button>
+      <button class="ctl like" id="bLike" title="Gefällt mir (→)" aria-label="Gefällt mir">♥</button>
+      <button class="ctl skip" id="bSkip" title="Bild passt nicht (↓)" aria-label="Bild passt nicht zur Kategorie">⤼</button>
+    </div>
+    <p class="count" id="count"></p>
+  </div>
+</section>
+
+<!-- Profil -->
+<section id="result" class="screen" hidden>
+  <header class="bar">
+    <button class="brand" id="home2">Stilfinder</button>
+    <span></span>
+    <button id="backSwipe" class="btn small">Weiter wischen</button>
+  </header>
+  <div id="resultBody" class="result-body"></div>
+</section>
+
+<!-- Lookbook -->
+<section id="book" class="screen" hidden>
+  <div class="book-bar">
+    <button class="btn small" id="bookBack">← Profil</button>
+    <div class="book-actions">
+      <button class="btn small" id="copyBrief">Briefing kopieren</button>
+      <button class="btn small primary" id="printBook">Drucken / PDF</button>
+    </div>
+  </div>
+  <div id="bookBody"></div>
+</section>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
