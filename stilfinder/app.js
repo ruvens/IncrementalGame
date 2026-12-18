@@ -427,10 +427,12 @@ function showResult(auto) {
     ${bs ? `<div class="res-bau">${houseFor(S[r[0].id], 'iso-m')}<div><p class="kicker">Baurecht</p><p><b>${esc(bs.roof)}</b><br>${esc(bs.floors)} · ${esc(bs.body)}</p><button class="btn link" id="editBau">Vorgaben ändern</button></div></div>` : ''}
     <div class="res-actions">
       <button class="btn primary" id="openBook">Lookbook erstellen</button>
+      <button class="btn ghost" id="openPlan">Einrichtung im Detail</button>
       <button class="btn ghost" id="refine">${st.doneAt ? `${MORE} Bilder mehr für mehr Sicherheit` : ph < 3 ? 'Weiter wischen' : 'Feinschliff abschließen'}</button>
     </div>
     ${auto === true ? '<p class="small">Für Ihre Vorgaben sind alle passenden Bilder bewertet.</p>' : ''}`;
   $('openBook').onclick = showBook;
+  $('openPlan').onclick = () => window.openPlan();
   $('refine').onclick = keepSwiping;
   if ($('editBau')) $('editBau').onclick = showBau;
 }
@@ -588,6 +590,13 @@ function showBook() {
       <pre>${esc(brief)}</pre>
     </section>
 
+    <section class="spread next no-print">
+      <p class="kicker">Prozess 2</p>
+      <h2>Einrichtung im Detail</h2>
+      <p class="body">Vom Boden über Schalter und Türdrücker bis zu Sofa, Leuchten und Armaturen: Wählen Sie Bauteil für Bauteil aus echten Produkten. Der Planer achtet darauf, dass Holztöne, Metalle und Stil im ganzen Haus zusammenpassen, und erstellt ein Raumbuch.</p>
+      <button class="btn primary" id="bookToPlan">Einrichtung planen →</button>
+    </section>
+
     <section class="spread credits">
       <p class="kicker">Bildnachweise</p>
       <h2>Fotografinnen und Fotografen</h2>
@@ -595,6 +604,7 @@ function showBook() {
       <ol>${[...used.values()].map(v => `<li><a href="${esc(v.link)}" target="_blank" rel="noopener">${esc(v.title || 'Foto')}</a> – ${esc(v.creator)}, ${esc(v.license)} (${esc(v.source)})</li>`).join('')}</ol>
     </section>
   </div>`;
+  $('bookToPlan').onclick = () => window.openPlan();
   $('copyBrief').onclick = () => navigator.clipboard.writeText(brief).then(() => toast('Briefing kopiert.'), () => toast('Kopieren nicht möglich – bitte Text im Lookbook markieren.'));
 }
 
@@ -648,6 +658,7 @@ $('bauNone').onclick = () => applyBau(false);
 $('toProfile').onclick = () => showResult(false);
 $('backSwipe').onclick = keepSwiping;
 $('bookBack').onclick = () => showResult(false);
+$('toPlan').onclick = () => window.openPlan();
 $('printBook').onclick = () => window.print();
 $('bNope').onclick = () => vote(-1);
 $('bLike').onclick = () => vote(1);
@@ -661,6 +672,8 @@ addEventListener('keydown', e => {
   else if (e.key === 'z' || e.key === 'Backspace') { e.preventDefault(); undo(); }
 });
 st.plan = st.plan.filter(p => BYID[p.id]);
+window.SF = { st: () => st, save, show, toast, esc, ranking: () => ranking(), facetPrefs: () => facetPrefs(), S,
+  home: () => { show('intro'); initIntro(); }, book: showBook };
 rebuildPools();
 checkReady(); save();
 initIntro();

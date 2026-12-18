@@ -18,7 +18,7 @@
     <div class="intro-text">
       <p class="kicker">Neubau Einfamilienhaus · Kaffeemühle · München</p>
       <h1>Welcher Stil<br>wird Ihr Zuhause?</h1>
-      <p class="lead">Wischen Sie durch echte Fotos aus elf Kategorien – vom Dach bis zum Bad. Zuerst skizzieren Sie in einer Minute, was der Bebauungsplan erlaubt – dann zeigt der Stilfinder nur Häuser, die Sie so auch bauen dürfen. Er tastet sich in drei Phasen von der groben Richtung zu den Details vor und hört von selbst auf, sobald Ihr Ergebnis stabil ist – meist nach 50 bis 80 Bildern, höchstens nach 100. Danach erstellt er ein Lookbook für Ihren Architekten.</p>
+      <p class="lead">Wischen Sie durch echte Fotos aus elf Kategorien – vom Dach bis zum Bad. Zuerst skizzieren Sie in einer Minute, was der Bebauungsplan erlaubt – dann zeigt der Stilfinder nur Häuser, die Sie so auch bauen dürfen. Er tastet sich in drei Phasen von der groben Richtung zu den Details vor und hört von selbst auf, sobald Ihr Ergebnis stabil ist – meist nach 50 bis 80 Bildern, höchstens nach 100. Danach erstellt er ein Lookbook für Ihren Architekten – und auf Wunsch ein Raumbuch mit echten Produkten, vom Boden bis zur Armatur.</p>
       <div class="intro-actions">
         <button id="start" class="btn primary">Los geht’s</button>
         <button id="resume" class="btn ghost" hidden>Weitermachen</button>
@@ -114,7 +114,7 @@
 <!-- Lookbook -->
 <section id="book" class="screen" hidden>
   <div class="book-bar">
-    <button class="btn small" id="bookBack">← Profil</button>
+    <div class="book-actions"><button class="btn small" id="bookBack">← Profil</button><button class="btn small" id="toPlan">Einrichtung planen →</button></div>
     <div class="book-actions">
       <button class="btn small" id="copyBrief">Briefing kopieren</button>
       <button class="btn small primary" id="printBook">Drucken / PDF</button>
@@ -123,11 +123,39 @@
   <div id="bookBody"></div>
 </section>
 
+<!-- Prozess 2: Einrichtungsplaner -->
+<section id="plan" class="screen" hidden>
+  <header class="bar">
+    <button class="brand" id="planHome" title="Zur Startseite">Stilfinder</button>
+    <nav class="rooms" id="planRooms" aria-label="Räume"></nav>
+    <button class="btn small" id="toRaumbuch">Raumbuch</button>
+  </header>
+  <div class="plan-wrap">
+    <main id="planMain"></main>
+    <aside id="planSide" aria-label="Materialkonzept und Konsistenz"></aside>
+  </div>
+</section>
+
+<!-- Raumbuch -->
+<section id="raumbuch" class="screen" hidden>
+  <div class="book-bar">
+    <div class="book-actions"><button class="btn small" id="rbBack">← Planer</button><button class="btn small" id="rbBook">Lookbook</button></div>
+    <div class="book-actions">
+      <button class="btn small" id="rbCopy">Liste kopieren</button>
+      <button class="btn small primary" id="rbPrint">Drucken / PDF</button>
+    </div>
+  </div>
+  <div id="raumbuchBody"></div>
+</section>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="data.js"></script>
 <script src="images.js"></script>
 <script src="bau.js"></script>
+<script src="produkte.js"></script>
+<script src="produktbilder.js"></script>
 <script src="app.js"></script>
+<script src="einrichten.js"></script>
 </body>
 </html>
