@@ -10,7 +10,7 @@
    selection.txt: je Zeile "<pin-id> <kategorie> [<stil>]" – nur ausgewählte Pins kommen in die App.
    Fehlt der Stil, gilt der Stil des Boards.
 """
-import html, json, os, re, sys, time, urllib.request
+import hashlib, html, json, os, re, sys, time, urllib.request
 import xml.etree.ElementTree as ET
 from io import BytesIO
 from PIL import Image, ImageDraw
@@ -42,12 +42,13 @@ def fetch(boards_file, out):
         pins = []
         for it in root.iter('item'):
             link = it.findtext('link') or ''
-            m = re.search(r'/pin/(\d+)', link)
+            m = re.search(r'/pin/([^/?#]+)', link)
             img = re.search(r'src="([^"]+)"', html.unescape(it.findtext('description') or ''))
             if not (m and img):
                 continue
             small = img.group(1)
-            pins.append({'id': m.group(1), 'style': style, 'board': board, 'link': f'https://www.pinterest.com/pin/{m.group(1)}/',
+            pid = m.group(1) if len(m.group(1)) <= 24 else hashlib.sha1(m.group(1).encode()).hexdigest()[:12]
+            pins.append({'id': pid, 'style': style, 'board': board, 'link': link,
                          'title': (it.findtext('title') or '').strip()[:140],
                          'small': small, 'src': re.sub(r'/\d+x/', '/736x/', small)})
         for p in pins:

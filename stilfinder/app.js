@@ -2,7 +2,7 @@
 {
 const KEY = 'stilfinder.v2';
 const PER_CAT = STYLES.length;          // Runde 1: jeder Stil einmal pro Kategorie
-const MIN_READY = 66;                  // so viele Bewertungen schalten das Profil frei
+const MIN_READY_MAX = 66;              // höchstens so viele Bewertungen bis zum Profil
 const MIN_PER_CAT = 5;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -40,9 +40,15 @@ const BYCELL = {};
 for (const im of (typeof IMAGES !== 'undefined' ? IMAGES : [])) (BYCELL[im.style + '|' + im.cat] ||= []).push({
   id: im.id, src: im.src, alt: im.src.replace('/736x/', '/564x/'), title: im.title || '',
   creator: im.by || 'via Pinterest', license: 'Rechte beim Urheber', link: im.link, source: 'Pinterest',
+  q: im.q, k: im.k,
 });
-for (const k in BYCELL) shuffle(BYCELL[k]);
+// Beste Bilder zuerst (Bewertung 5, Kaffeemühlen-Form bei Dach/Fassade), innerhalb gleicher Güte zufällig
+const rank = im => (im.q || 4) + (im.k ? 0.6 : 0) + Math.random() * 0.9;
+for (const k in BYCELL) { BYCELL[k].forEach(x => x.r = rank(x)); BYCELL[k].sort((a, b) => b.r - a.r); }
 const hasCell = (style, cat) => (BYCELL[style + '|' + cat] || []).length > 0;
+const stylesIn = cat => STYLES.filter(s => hasCell(s.id, cat)).length;
+const MIN_READY = Math.min(MIN_READY_MAX, Math.round(0.75 * CATS.reduce((n, c) => n + stylesIn(c.id), 0)));
+const need = cat => Math.min(MIN_PER_CAT, stylesIn(cat));
 function pool(style, cat) { return Promise.resolve(BYCELL[style + '|' + cat] || []); }
 
 // Bild für einen Planeintrag auswählen und vorladen
@@ -96,7 +102,7 @@ function ranking(cat) {
 }
 const rated = () => st.votes.filter(v => v.v !== 0);
 function perCat() { const m = Object.fromEntries(CATS.map(c => [c.id, 0])); rated().forEach(v => m[v.cat]++); return m; }
-function ready() { const pc = perCat(); return rated().length >= MIN_READY && CATS.every(c => pc[c.id] >= MIN_PER_CAT); }
+function ready() { const pc = perCat(); return rated().length >= MIN_READY && CATS.every(c => pc[c.id] >= need(c.id)); }
 function confidence() {
   const r = ranking(), n = rated().length;
   const gap = r[0].aff - r[3].aff;
@@ -149,7 +155,7 @@ function render() {
   $('catLabel').textContent = C[item.cat].label;
   $('catHint').textContent = C[item.cat].hint;
   const pc = perCat();
-  $('progress').innerHTML = CATS.map(c => `<span title="${esc(c.label)}: ${pc[c.id]} bewertet"><i style="width:${Math.min(100, pc[c.id] / PER_CAT * 100)}%"></i></span>`).join('');
+  $('progress').innerHTML = CATS.map(c => `<span title="${esc(c.label)}: ${pc[c.id]} bewertet"><i style="width:${Math.min(100, pc[c.id] / Math.max(1, stylesIn(c.id)) * 100)}%"></i></span>`).join('');
   const n = rated().length, total = n + st.plan.length;
   $('count').textContent = `${n} von ca. ${total} Bildern bewertet` + (ready() ? ' · Profil bereit' : ` · Profil ab ${MIN_READY}`);
   $('toProfile').disabled = !ready();
@@ -245,7 +251,8 @@ function showBook() {
   const r = ranking(), [p1, p2, p3] = r.map(x => S[x.id]);
   const likes = st.votes.filter(v => v.v > 0).sort((a, b) => b.v - a.v);
   const imgsFor = (cat, n) => likes.filter(v => v.cat === cat).slice(0, n);
-  const hero = likes.find(v => ['fassade', 'dach', 'garten'].includes(v.cat)) || likes[0];
+  const ext = v => ['fassade', 'dach', 'garten'].includes(v.cat);
+  const hero = likes.find(v => v.style === p1.id && ext(v)) || likes.find(ext) || likes[0];
   const today = new Date().toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
   const used = new Map();
   const pic = (v, cls = '') => { if (!v) return ''; used.set(v.id, v); return `<figure class="${cls}"><img src="${esc(v.src)}" alt="${esc(v.title)}" referrerpolicy="no-referrer" loading="lazy"><figcaption>${esc(C[v.cat].label)} · ${v.v === 2 ? 'Favorit' : 'gefällt'}</figcaption></figure>`; };
