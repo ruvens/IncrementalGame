@@ -249,3 +249,23 @@ const STYLES = [
     },
   },
 ];
+
+// Dachdeckung und Farbe je Stil (für Baurecht-Vorgaben und die Hausgrafik im Lookbook)
+const DACH = {
+  modern:     { col: '#3a3d40', mat: 'Anthrazitfarbene Flachdachziegel oder Stehfalz in Zink, ohne sichtbare Rinne, minimaler Überstand' },
+  scandi:     { col: '#2e2a27', mat: 'Matte, dunkle Betondachsteine oder schwarzes Stehfalzblech, schmale Ortgänge' },
+  alpin:      { col: '#4a4d50', mat: 'Lärchenschindeln, Schiefer oder graue Ziegel, kräftiger Überstand mit Holzuntersicht' },
+  klassisch:  { col: '#8e4a35', mat: 'Naturrote Biberschwanzziegel, Kupfer- oder Zinkrinnen, umlaufendes Traufgesims' },
+  industrial: { col: '#2b2b2b', mat: 'Stehfalzblech in Anthrazit oder Patina-Zink, Gauben als klare Blechkuben' },
+  mediterran: { col: '#b4623a', mat: 'Terrakotta-Mönch-und-Nonne- oder Hohlpfannenziegel in warmem Rot' },
+  japandi:    { col: '#3b3936', mat: 'Dunkelgraue, matte Ziegel oder Blech, weiter Überstand, feine Traufkante' },
+  midcentury: { col: '#5a3e2b', mat: 'Braune Ziegel oder Blech, dünne, horizontal betonte Traufkante' },
+};
+
+// Feinheiten: Facetten, nach denen innerhalb der Spitzenstile verfeinert wird
+const FACETS = [
+  { id: 'l', name: 'Licht',    vals: { hell: 'Hell & luftig', mittel: 'Ausgewogen', dunkel: 'Dunkel & geborgen' } },
+  { id: 'w', name: 'Farbwärme', vals: { warm: 'Warm', neutral: 'Neutral', kuehl: 'Kühl' } },
+  { id: 'm', name: 'Material', vals: { holz: 'Holz', stein: 'Naturstein & Ziegel', putz: 'Putz & Farbe', beton: 'Beton', metall: 'Metall', textil: 'Textilien', keramik: 'Fliesen & Keramik', glas: 'Glas' } },
+  { id: 'c', name: 'Charakter', vals: { puristisch: 'Puristisch', gemuetlich: 'Gemütlich', elegant: 'Elegant', rustikal: 'Rustikal', lebhaft: 'Lebhaft' } },
+];

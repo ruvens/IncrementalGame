@@ -1,93 +1,80 @@
-// Stilfinder – Logik: Bildauswahl, Wischen, Profil und Lookbook.
+// Stilfinder – Logik: Baurecht-Filter, adaptive Bildauswahl in drei Phasen, Profil und Lookbook.
 {
-const KEY = 'stilfinder.v2';
-const PER_CAT = STYLES.length;          // Runde 1: jeder Stil einmal pro Kategorie
-const MIN_READY_MAX = 66;              // höchstens so viele Bewertungen bis zum Profil
-const MIN_PER_CAT = 5;
+const KEY = 'stilfinder.v3';
+const P1_N = 24;        // Phase 1 „Orientierung“: grob alle Stile kennenlernen
+const READY_N = 60;     // Phase 2 „Eingrenzen“ endet hier – Profil bereit
+const FINE_N = 30;      // Phase 3 „Feinschliff“: Details in den Spitzenstilen
+const LOOK = 3;         // Karten im Voraus auswählen und laden
+const MIN_CAT_IMGS = 8; // so viele Bilder je Kategorie, bevor der Baurecht-Filter gelockert wird
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S = Object.fromEntries(STYLES.map(s => [s.id, s]));
 const C = Object.fromEntries(CATS.map(c => [c.id, c]));
-const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const clamp = v => Math.max(0, Math.min(1, v));
+const EXT = ['dach', 'fassade', 'fenster', 'eingang', 'garten'];
 
 // ---------- Zustand ----------
 let st = load() || fresh();
-function fresh() { return { plan: [], votes: [], pool: {}, used: [], bad: [], round: 0 }; }
-function load() { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } }
+function fresh() { return { bau: JSON.parse(JSON.stringify(BAU_DEFAULT)), bauDone: false, plan: [], votes: [], used: [], bad: [] }; }
+function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s) s.bau = Object.assign(JSON.parse(JSON.stringify(BAU_DEFAULT)), s.bau || {}); return s; } catch { return null; } }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch { /* voll oder gesperrt */ } }
 
-function roundOne() {
-  // Kategorien abwechseln, damit es nicht monoton wird; pro Kategorie jeder Stil einmal.
-  const perCat = Object.fromEntries(CATS.map(c => [c.id, shuffle(STYLES.map(s => s.id))]));
-  const plan = [];
-  for (let r = 0; r < PER_CAT; r++) for (const c of shuffle(CATS.map(c => c.id))) if (hasCell(perCat[c][r], c)) plan.push({ cat: c, style: perCat[c][r] });
-  return plan;
-}
-function refineRound() {
-  // Runde 2+: die drei Spitzenstile gegeneinander schärfen, plus Kategorie-Sieger.
-  const top = ranking().slice(0, 3).map(r => r.id);
-  const plan = [];
-  for (const c of CATS) {
-    const cw = ranking(c.id)[0].id;
-    const set = [...new Set([...top, cw])];
-    for (const s of set) if (hasCell(s, c.id)) plan.push({ cat: c.id, style: s });
-  }
-  return shuffle(plan);
-}
-
-// ---------- Bilder: fest kuratiertes Set aus images.js (Pinterest-Pins) ----------
-const BYCELL = {};
-for (const im of (typeof IMAGES !== 'undefined' ? IMAGES : [])) (BYCELL[im.style + '|' + im.cat] ||= []).push({
-  id: im.id, src: im.src, alt: im.src.replace('/736x/', '/564x/'), title: im.title || '',
+// ---------- Bilder ----------
+const ALL = (typeof IMAGES !== 'undefined' ? IMAGES : []).map(im => ({
+  id: im.id, style: im.style, cat: im.cat, src: im.src, alt: im.src.replace('/736x/', '/564x/'), title: im.title || '',
   creator: im.by || 'via Pinterest', license: 'Rechte beim Urheber', link: im.link, source: 'Pinterest',
-  q: im.q, k: im.k,
-});
-// Beste Bilder zuerst (Bewertung 5, Kaffeemühlen-Form bei Dach/Fassade), innerhalb gleicher Güte zufällig
-const rank = im => (im.q || 4) + (im.k ? 0.6 : 0) + Math.random() * 0.9;
-for (const k in BYCELL) { BYCELL[k].forEach(x => x.r = rank(x)); BYCELL[k].sort((a, b) => b.r - a.r); }
-const hasCell = (style, cat) => (BYCELL[style + '|' + cat] || []).length > 0;
-const stylesIn = cat => STYLES.filter(s => hasCell(s.id, cat)).length;
-const MIN_READY = Math.min(MIN_READY_MAX, Math.round(0.75 * CATS.reduce((n, c) => n + stylesIn(c.id), 0)));
-const need = cat => Math.min(MIN_PER_CAT, stylesIn(cat));
-function pool(style, cat) { return Promise.resolve(BYCELL[style + '|' + cat] || []); }
+  q: im.q || 4, k: im.k || 0, rf: im.rf, pt: im.pt, st: im.st, bd: im.bd,
+  f: im.l ? [im.l, im.w, im.m, im.c] : null, noise: Math.random() * 0.9,
+}));
+const BYID = Object.fromEntries(ALL.map(im => [im.id, im]));
+let POOL = {}, LEVEL = {}, CATN = {};
+function bauBoost(im) {
+  const b = st.bau; if (!b.set || !im.rf) return 0;
+  let x = 0;
+  if (im.rf !== 'none' && b.roofs.includes(im.rf) && im.pt === pitchClass(b.p)) x += 0.8;
+  if (im.bd && im.bd === kubatur(b)) x += 0.4;
+  if (im.st && +im.st === Math.min(3, b.st)) x += 0.3;
+  return x;
+}
+function poolsFor(b) {
+  const pool = {}, level = {}, n = {};
+  for (const c of CATS) {
+    let list = [], lvl = 0;
+    // Bei Dachvorgabe zeigen auch Fassadenfotos mit erkennbarer, zulässiger Dachform das Dach
+    const inCat = im => im.cat === c.id || (c.id === 'dach' && b.set && b.roofs.length && im.cat === 'fassade' && im.rf && b.roofs.includes(im.rf));
+    for (; lvl <= 2; lvl++) { list = ALL.filter(im => inCat(im) && bauMatch(im, b, lvl)); if (list.length >= MIN_CAT_IMGS) break; }
+    level[c.id] = Math.min(lvl, 2); n[c.id] = list.length;
+    for (const im of list) (pool[im.style + '|' + c.id] ||= []).push(im);
+  }
+  return { pool, level, n };
+}
+function rebuildPools() {
+  ({ pool: POOL, level: LEVEL, n: CATN } = poolsFor(st.bau));
+  for (const k in POOL) { POOL[k].forEach(im => im.r = im.q + im.k * 0.6 + bauBoost(im) + im.noise); POOL[k].sort((a, b) => b.r - a.r); }
+  // geplante Karten verwerfen, die nicht mehr zum Baurecht passen
+  st.plan = st.plan.filter(p => (POOL[p.style + '|' + p.cat] || []).some(im => im.id === p.id));
+}
+const need = cat => Math.min(4, CATN[cat] || 0);
+const planned = () => new Set(st.plan.map(p => p.id));
+function avail(style, cat, taken) {
+  return (POOL[style + '|' + cat] || []).filter(im => !taken.has(im.id));
+}
 
-// Bild für einen Planeintrag auswählen und vorladen
-const preloaded = {};
+// Bilder vorladen (Pinterest-Hotlinks, Ersatzgröße bei Fehler)
+const loaded = {}, loading = {};
 function preload(img) {
-  if (preloaded[img.id]) return preloaded[img.id];
-  return preloaded[img.id] = new Promise(res => {
+  if (loading[img.id]) return loading[img.id];
+  return loading[img.id] = new Promise(res => {
     const el = new Image();
     el.referrerPolicy = 'no-referrer';
-    el.onload = () => res(true);
+    el.onload = () => { loaded[img.id] = true; res(true); };
     el.onerror = () => { if (img.alt && el.src !== img.alt) { img.src = img.alt; el.src = img.alt; } else res(false); };
     el.src = img.src;
   });
 }
-async function resolve(item) {
-  if (item.img) return item;
-  const list = await pool(item.style, item.cat);
-  for (const img of list) {
-    if (st.used.includes(img.id) || st.bad.includes(img.id) || plannedIds().has(img.id)) continue;
-    item.img = img;
-    if (await preload(img)) return item;
-    st.bad.push(img.id); item.img = null;
-  }
-  item.dead = true;
-  return item;
-}
-const plannedIds = () => new Set(st.plan.filter(p => p.img).map(p => p.img.id));
-
-// Vorausladen: die nächsten Karten auflösen, weitere Suchen im Hintergrund anstoßen
-function warm() {
-  st.plan.slice(0, 4).forEach(p => resolve(p).then(() => {
-    if ($('swipe').hidden || document.querySelector('.card.drag')) return;
-    const deck = $('deck');
-    if ((p === st.plan[0] && !deck.querySelector('.card.top')) || (p === st.plan[1] && !deck.querySelector('.card.under'))) render();
-  }));
-  st.plan.slice(0, 24).forEach(p => pool(p.style, p.cat));
-}
 
 // ---------- Bewertung ----------
+const rated = () => st.votes.filter(v => v.v !== 0);
 function ranking(cat) {
   const acc = Object.fromEntries(STYLES.map(s => [s.id, { s: 0, n: 0, love: 0, like: 0, nope: 0 }]));
   for (const v of st.votes) {
@@ -97,82 +84,191 @@ function ranking(cat) {
   }
   return STYLES.map(s => {
     const a = acc[s.id], aff = a.s / (a.n + 1.5);
-    return { id: s.id, ...a, aff, pct: Math.round(Math.max(0, Math.min(1, (aff + 1) / 3)) * 100) };
+    return { id: s.id, ...a, aff, pct: Math.round(clamp((aff + 1) / 3) * 100) };
   }).sort((x, y) => y.aff - x.aff || y.love - x.love);
 }
-const rated = () => st.votes.filter(v => v.v !== 0);
 function perCat() { const m = Object.fromEntries(CATS.map(c => [c.id, 0])); rated().forEach(v => m[v.cat]++); return m; }
-function ready() { const pc = perCat(); return rated().length >= MIN_READY && CATS.every(c => pc[c.id] >= need(c.id)); }
+function ready() { const pc = perCat(); return rated().length >= READY_N && CATS.every(c => pc[c.id] >= need(c.id)); }
+function phase() { const n = rated().length; return n < P1_N ? 1 : ready() ? 3 : 2; }
 function confidence() {
   const r = ranking(), n = rated().length;
   const gap = r[0].aff - r[3].aff;
-  if (n >= 100 && gap > 0.5) return ['hoch', 'Ihr Profil ist klar und gut abgesichert.'];
-  if (n >= MIN_READY && gap > 0.3) return ['gut', 'Das Profil ist aussagekräftig. Eine Verfeinerungsrunde macht es noch schärfer.'];
-  return ['vorläufig', 'Die Spitzenstile liegen eng beieinander – eine Verfeinerungsrunde hilft.'];
+  if (n >= READY_N + 20 && gap > 0.5) return ['hoch', 'Ihr Profil ist klar und gut abgesichert.'];
+  if (n >= READY_N && gap > 0.3) return ['gut', 'Das Profil ist aussagekräftig. Der Feinschliff schärft die Details.'];
+  return ['vorläufig', 'Die Spitzenstile liegen eng beieinander – weiter wischen macht das Profil sicherer.'];
+}
+function focusStyles() {
+  const r = ranking();
+  const f = [r[0].id, r[1].id];
+  if (r[1].aff - r[2].aff < 0.15) f.push(r[2].id);
+  return f;
+}
+
+// ---------- Adaptive Auswahl ----------
+// Phase 1: alle Stile gleich oft, prototypische (beste) Bilder, Kategorien wechseln.
+// Phase 2: die vier Spitzenstile ausgewogen gegeneinander, jede 6. Karte ein Außenseiter (Mittelwert + Unsicherheitsbonus),
+//          Kategorien mit zu wenigen Bewertungen werden gezielt nachgeholt.
+// Phase 3: nur noch 2–3 Spitzenstile; Bilder mit noch wenig getesteten Facetten (Licht, Wärme, Material, Charakter).
+function pick() {
+  const taken = new Set([...st.used, ...st.bad, ...planned()]);
+  const ph = phase(), n = rated().length + st.plan.length;
+  const shown = Object.fromEntries(STYLES.map(s => [s.id, 0])), shownCat = Object.fromEntries(CATS.map(c => [c.id, 0])), shownSC = {};
+  for (const v of [...rated(), ...st.plan]) { shown[v.style]++; shownCat[v.cat]++; shownSC[v.style + '|' + v.cat] = (shownSC[v.style + '|' + v.cat] || 0) + 1; }
+  const lastCat = (st.plan.at(-1) || st.votes.at(-1) || {}).cat;
+  const has = s => CATS.some(c => avail(s, c.id, taken).length);
+  const pc = perCat();
+  const r = ranking(), mu = Object.fromEntries(r.map(x => [x.id, x.aff]));
+  let cands = STYLES.map(s => s.id).filter(has);
+  if (!cands.length) return null;
+  let style, cat;
+  // Kategorien, die noch zu wenig Bewertungen haben, gezielt nachholen (mit dem bestplatzierten Stil, der dort Bilder hat)
+  const gap = CATS.map(c => c.id).filter(c => pc[c] + st.plan.filter(p => p.cat === c).length < need(c));
+  const due = gap.length && ph === 2 && (n % 3 === 1 || rated().length >= READY_N - 2 * gap.length);
+  if (due) {
+    cat = gap.sort((a, b) => (pc[a] - need(a)) - (pc[b] - need(b)))[0];
+    style = r.map(x => x.id).find(s => avail(s, cat, taken).length);
+  }
+  if (style) { /* schon gewählt */ }
+  else if (ph === 1) {
+    style = cands.sort((a, b) => shown[a] - shown[b] || Math.random() - 0.5)[0];
+  } else if (ph === 2) {
+    // Die vier Spitzenstile ausgewogen gegeneinander testen (die Rangfolge unter ihnen ist offen),
+    // jede 6. Karte ein Außenseiter mit dem höchsten Optimismus-Wert (Mittelwert + Unsicherheitsbonus).
+    const top = r.map(x => x.id).filter(has).slice(0, 4);
+    const ucb = s => mu[s] + 0.9 / Math.sqrt(shown[s] + 1);
+    const out = cands.filter(s => !top.includes(s));
+    if (n % 6 === 5 && out.length) style = out.sort((a, b) => ucb(b) - ucb(a))[0];
+    else style = (top.length ? top : cands).sort((a, b) => shown[a] - shown[b] || mu[b] - mu[a])[0];
+  } else {
+    const focus = focusStyles().filter(has);
+    const pool = n % 10 === 9 ? r.slice(2, 5).map(x => x.id).filter(has) : focus;
+    style = (pool.length ? pool : cands).sort((a, b) => shown[a] - shown[b] || Math.random() - 0.5)[0];
+  }
+  // Kategorie
+  const cats = CATS.map(c => c.id).filter(c => avail(style, c, taken).length);
+  const cscore = c => (ph === 1 ? shownCat[c] : (shownSC[style + '|' + c] || 0) + shownCat[c] / 6 - (pc[c] < need(c) ? 3 : 0))
+    + (c === lastCat ? 100 : 0) + Math.random() * 0.5;
+  if (!cat || !avail(style, cat, taken).length) cat = cats.sort((a, b) => cscore(a) - cscore(b))[0];
+  // Bild
+  const list = avail(style, cat, taken);
+  let img = list[0];
+  if (ph === 3) {
+    const focus = new Set(focusStyles());
+    const cnt = FACETS.map(() => ({}));
+    for (const v of rated()) if (v.f && focus.has(v.style)) v.f.forEach((x, i) => cnt[i][x] = (cnt[i][x] || 0) + 1);
+    const nov = im => (im.f ? im.f.reduce((a, x, i) => a + 1 / (1 + (cnt[i][x] || 0)), 0) : 0) + 0.15 * im.q + im.noise * 0.2;
+    img = list.sort((a, b) => nov(b) - nov(a))[0];
+  }
+  return { id: img.id, style, cat, ph };
+}
+function fill() {
+  while (st.plan.length < LOOK) {
+    const item = pick();
+    if (!item) break;
+    st.plan.push(item);
+    const img = BYID[item.id];
+    preload(img).then(ok => {
+      if (!ok) { st.bad.push(item.id); st.plan = st.plan.filter(p => p !== item); fill(); }
+      if ($('swipe').hidden || document.querySelector('.card.drag')) return;
+      const deck = $('deck');
+      if ((item === st.plan[0] && !deck.querySelector('.card.top')) || (item === st.plan[1] && !deck.querySelector('.card.under')) || !ok) render();
+    });
+  }
+  save();
 }
 
 function vote(v) {
   const item = st.plan[0];
-  if (!item || !item.img || busy) return;
+  if (!item || !loaded[item.id] || busy) return;
   busy = true;
   const card = $('deck').querySelector('.card.top');
   const dir = v === 2 ? 'up' : v === 1 ? 'right' : v === -1 ? 'left' : 'down';
   if (card) { card.classList.add('fly-' + dir); card.style.transform = ''; }
-  const i = item.img;
-  st.votes.push({ cat: item.cat, style: item.style, v, id: i.id, src: i.src, title: i.title, creator: i.creator, license: i.license, link: i.link, source: i.source });
+  const i = BYID[item.id];
+  st.votes.push({ cat: item.cat, style: item.style, v, ph: item.ph, id: i.id, src: i.src, title: i.title, creator: i.creator, license: i.license, link: i.link, source: i.source, f: i.f });
   st.used.push(i.id);
   st.plan.shift();
-  if (v === 0) {
-    // Ersatzbild desselben Stils nachschieben, damit die Stichprobe vollständig bleibt
-    const tries = st.votes.filter(x => x.v === 0 && x.cat === item.cat && x.style === item.style).length;
-    if (tries < 3) st.plan.splice(Math.min(3, st.plan.length), 0, { cat: item.cat, style: item.style });
-  }
-  save();
+  // Die Vorschau-Karten wurden mit älterem Wissen gewählt: alles hinter der nächsten Karte neu bestimmen
+  st.plan = st.plan.slice(0, 1);
+  fill();
   setTimeout(() => { busy = false; afterVote(); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 260);
 }
 let busy = false;
 function afterVote() {
   if (!st.plan.length) { showResult(true); return; }
-  render(); warm();
-  if (ready() && !st.readyShown) { st.readyShown = true; save(); toast('Ihr Profil ist bereit – tippen Sie oben auf „Profil“ oder wischen Sie weiter für mehr Genauigkeit.'); }
+  render();
+  if (ready() && !st.readyShown) { st.readyShown = true; save(); toast('Ihr Profil ist bereit. Jetzt folgt der Feinschliff in Ihren Spitzenstilen – oder tippen Sie oben auf „Profil“.'); }
+  if (rated().length >= READY_N + FINE_N && !st.fineShown) { st.fineShown = true; save(); toast('Feinschliff abgeschlossen – Ihr Lookbook ist jetzt besonders genau.'); }
 }
 function undo() {
   const last = st.votes.pop();
   if (!last) return;
   st.used = st.used.filter(id => id !== last.id);
-  st.plan.unshift({ cat: last.cat, style: last.style, img: { id: last.id, src: last.src, title: last.title, creator: last.creator, license: last.license, link: last.link, source: last.source } });
+  st.plan.unshift({ id: last.id, style: last.style, cat: last.cat, ph: last.ph });
+  st.plan = st.plan.slice(0, LOOK);
+  if (BYID[last.id]) preload(BYID[last.id]);
   save(); render();
+}
+
+// Feinheiten: welche Facetten-Ausprägungen innerhalb der Spitzenstile gefallen
+function facetPrefs() {
+  const focus = new Set(ranking().slice(0, 3).map(x => x.id));
+  let vs = rated().filter(v => v.f && focus.has(v.style));
+  if (vs.length < 12) vs = rated().filter(v => v.f);
+  return FACETS.map((F, i) => {
+    const acc = {};
+    for (const v of vs) { const a = acc[v.f[i]] ||= { s: 0, n: 0 }; a.s += v.v; a.n++; }
+    const vals = Object.entries(acc).map(([k, a]) => { const aff = a.s / (a.n + 2); return { k, label: F.vals[k] || k, n: a.n, aff, pct: Math.round(clamp((aff + 1) / 3) * 100) }; })
+      .sort((a, b) => b.aff - a.aff);
+    const top = vals.find(x => x.n >= 3 && x.aff > 0.1);
+    return { F, vals, top };
+  });
+}
+function facetSentence(fp, styleName) {
+  const t = Object.fromEntries(fp.map(x => [x.F.id, x.top]));
+  const parts = [];
+  if (t.l) parts.push({ hell: 'helle, luftige Räume', mittel: 'ausgewogenes Licht', dunkel: 'dunklere, geborgene Räume' }[t.l.k]);
+  if (t.w) parts.push({ warm: 'warme Töne', neutral: 'neutrale Töne', kuehl: 'kühle, klare Töne' }[t.w.k]);
+  if (t.m) parts.push('viel ' + t.m.label);
+  if (!parts.length && !t.c) return '';
+  return `Innerhalb von ${styleName} mögen Sie ${parts.join(', ') || 'eine klare Linie'}${t.c ? ` – im Charakter eher ${t.c.label.toLowerCase()}` : ''}.`;
 }
 
 // ---------- Darstellung Wischen ----------
 function show(id) { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; scrollTo(0, 0); }
-
+const PHASES = [['Orientierung', 'Wir lernen Ihre Richtung kennen – alle Stile kommen gleich oft dran.'], ['Eingrenzen', ''], ['Feinschliff', '']];
 function render() {
-  // tote Einträge (keine Bilder gefunden) überspringen
-  while (st.plan[0]?.dead) st.plan.shift();
+  if (!st.plan.length) fill();
   if (!st.plan.length) { showResult(true); return; }
   const item = st.plan[0];
   $('catLabel').textContent = C[item.cat].label;
   $('catHint').textContent = C[item.cat].hint;
-  const pc = perCat();
-  $('progress').innerHTML = CATS.map(c => `<span title="${esc(c.label)}: ${pc[c.id]} bewertet"><i style="width:${Math.min(100, pc[c.id] / Math.max(1, stylesIn(c.id)) * 100)}%"></i></span>`).join('');
-  const n = rated().length, total = n + st.plan.length;
-  $('count').textContent = `${n} von ca. ${total} Bildern bewertet` + (ready() ? ' · Profil bereit' : ` · Profil ab ${MIN_READY}`);
+  const n = rated().length, ph = phase();
+  const fills = [n / P1_N, (n - P1_N) / (READY_N - P1_N), (n - READY_N) / FINE_N].map(clamp);
+  if (ph === 2 && fills[1] >= 1) fills[1] = 0.97; // fehlende Kategorien werden noch nachgeholt
+  $('progress').innerHTML = PHASES.map(([name], i) => `<div class="ph ${i + 1 === ph ? 'on' : i + 1 < ph ? 'done' : ''}"><span><i style="width:${fills[i] * 100}%"></i></span><b>${name}</b></div>`).join('');
+  const r = ranking();
+  const msg = ph === 1 ? PHASES[0][1]
+    : ph === 2 ? `Im Rennen: ${r.slice(0, 4).map(x => S[x.id].short).join(' · ')}`
+    : `Details in ${focusStyles().map(id => S[id].short).join(' & ')}: Licht, Farbe, Material, Charakter`;
+  $('phaseMsg').textContent = msg;
+  $('count').textContent = `${n} bewertet` + (ready() ? ' · Profil bereit' : ` · Profil ab ${READY_N}`);
   $('toProfile').disabled = !ready();
   $('bUndo').disabled = !st.votes.length;
 
   const deck = $('deck');
   deck.querySelectorAll('.card').forEach(c => c.remove());
-  if (!item.img) {
+  const img = BYID[item.id];
+  if (!loaded[item.id]) {
     $('loading').hidden = false;
-    $('loadMsg').textContent = 'Bilder werden geladen …';
-    resolve(item).then(() => { if (st.plan[0] === item) render(); });
+    $('loadMsg').textContent = 'Bild wird geladen …';
+    preload(img).then(() => { if (st.plan[0] === item) render(); });
     return;
   }
   $('loading').hidden = true;
-  const next = st.plan[1]?.img;
+  const next = st.plan[1] && loaded[st.plan[1].id] ? BYID[st.plan[1].id] : null;
   if (next) deck.insertAdjacentHTML('beforeend', cardHtml(next, 'under'));
-  deck.insertAdjacentHTML('beforeend', cardHtml(item.img, 'top'));
+  deck.insertAdjacentHTML('beforeend', cardHtml(img, 'top'));
   bindDrag(deck.querySelector('.card.top'));
 }
 function cardHtml(img, cls) {
@@ -193,9 +289,9 @@ function bindDrag(card) {
     if (!on) return;
     dx = e.clientX - x0; dy = e.clientY - y0;
     card.style.transform = `translate(${dx}px,${dy}px) rotate(${dx / 18}deg)`;
-    card.style.setProperty('--like', Math.max(0, Math.min(1, dx / 110)));
-    card.style.setProperty('--nope', Math.max(0, Math.min(1, -dx / 110)));
-    card.style.setProperty('--love', Math.max(0, Math.min(1, -dy / 110)) * (Math.abs(dx) < 80 ? 1 : 0));
+    card.style.setProperty('--like', clamp(dx / 110));
+    card.style.setProperty('--nope', clamp(-dx / 110));
+    card.style.setProperty('--love', clamp(-dy / 110) * (Math.abs(dx) < 80 ? 1 : 0));
   });
   const end = () => {
     if (!on) return; on = false; card.classList.remove('drag');
@@ -209,13 +305,46 @@ function bindDrag(card) {
   card.addEventListener('pointercancel', end);
 }
 
+// ---------- Baurecht ----------
+const KAFFEE = { set: false, main: { x: 0, y: 0, l: 10, w: 10 }, wing: null, st: 2, dg: false, roofs: ['zelt'], p: 22, q: 22 };
+function houseFor(s, cls) {
+  const b = st.bau.set ? st.bau : KAFFEE;
+  return isoHouse(b, { cls, roof: b.roofs[0] || 'zelt', label: 'Ihr Haus im Stil ' + s.name,
+    colors: { wall: s.palette[0][0], roof: DACH[s.id].col, glass: s.palette[4][0], door: s.palette[2][0], ground: 'rgba(120,120,110,.14)' } });
+}
+function showBau() {
+  show('bau');
+  initBau($('bauUi'), st.bau, (b, commit) => {
+    const { pool, level } = poolsFor({ ...b, set: true });
+    const ids = new Set(); for (const k in pool) if (EXT.includes(k.split('|')[1])) pool[k].forEach(im => ids.add(im.id));
+    const ext = ids.size, all = ALL.filter(im => EXT.includes(im.cat)).length;
+    const relaxed = EXT.filter(c => level[c] > 0).map(c => C[c].label);
+    $('bauCount').innerHTML = `<b>${ext}</b> von ${all} Außenbildern passen zu Ihren Vorgaben` +
+      (relaxed.length ? `<br><small>Bei ${esc(relaxed.join(', '))} gibt es wenige exakte Treffer – dort werden auch ähnliche Neigungen bzw. Geschosszahlen gezeigt.</small>` : '');
+    if (commit) save();
+  });
+}
+function applyBau(set) {
+  st.bau.set = set; st.bauDone = true;
+  rebuildPools(); save();
+  show('swipe'); fill(); render();
+}
+
 // ---------- Profil ----------
+function facetBlock(fp) {
+  return `<div class="facets">${fp.map(({ F, vals, top }) => `
+    <div class="facet"><h4>${esc(F.name)}${top ? ` · <span>${esc(top.label)}</span>` : ''}</h4>
+      ${vals.slice(0, 4).map(x => `<div class="frow ${top && x.k === top.k ? 'top' : ''}"><span>${esc(x.label)}</span><div class="track"><i style="width:${x.pct}%"></i></div></div>`).join('')}
+    </div>`).join('')}</div>`;
+}
 function showResult(auto) {
-  if (!rated().length) { show('swipe'); return; }
+  if (!rated().length) { show('swipe'); render(); return; }
   show('result');
-  const r = ranking(), [conf, confText] = confidence();
-  const best = (styleId, cats) => st.votes.filter(v => v.style === styleId && v.v > 0 && (!cats || cats.includes(v.cat))).sort((a, b) => b.v - a.v)[0];
+  const r = ranking(), [conf, confText] = confidence(), fp = facetPrefs(), ph = phase();
+  const best = styleId => st.votes.filter(v => v.style === styleId && v.v > 0).sort((a, b) => b.v - a.v)[0];
   const medal = ['Ihr Stil', 'Platz 2', 'Platz 3'];
+  const sent = facetSentence(fp, S[r[0].id].short);
+  const bs = bauSummary(st.bau);
   $('resultBody').innerHTML = `
     <div class="res-head">
       <p class="kicker">Ihr Stilprofil · ${rated().length} Bewertungen · Sicherheit ${esc(conf)}</p>
@@ -233,18 +362,22 @@ function showResult(auto) {
     <div class="bars">${r.map((x, i) => `
       <div class="row ${i < 3 ? 'top' : ''}"><span>${esc(S[x.id].name)}</span><div class="track"><i style="width:${x.pct}%"></i></div><b>${x.pct}%</b>
       <small>${x.love}★ ${x.like}♥ ${x.nope}✕</small></div>`).join('')}</div>
+    <h2 class="sec">Ihre Feinheiten</h2>
+    ${sent ? `<p class="lead">${esc(sent)}</p>` : '<p class="small">Noch zu wenige Bewertungen für Details – der Feinschliff nach Bild 60 ergänzt das.</p>'}
+    ${facetBlock(fp)}
     <h2 class="sec">Nach Kategorie</h2>
     <div class="catgrid">${CATS.map(c => { const w = ranking(c.id)[0]; return `
       <div><small>${esc(c.label)}</small><b>${w.s > 0 ? esc(S[w.id].short) : '—'}</b></div>`; }).join('')}</div>
+    ${bs ? `<div class="res-bau">${houseFor(S[r[0].id], 'iso-m')}<div><p class="kicker">Baurecht</p><p><b>${esc(bs.roof)}</b><br>${esc(bs.floors)} · ${esc(bs.body)}</p><button class="btn link" id="editBau">Vorgaben ändern</button></div></div>` : ''}
     <div class="res-actions">
       <button class="btn primary" id="openBook">Lookbook erstellen</button>
-      <button class="btn ghost" id="refine">Verfeinern (ca. ${CATS.length * 3} Bilder)</button>
+      <button class="btn ghost" id="refine">${ph < 3 ? 'Weiter wischen' : 'Feinschliff fortsetzen'}</button>
     </div>
-    ${auto ? '<p class="small">Alle geplanten Bilder sind bewertet. Mit „Verfeinern“ werden Ihre Spitzenstile noch einmal gegeneinander getestet.</p>' : ''}`;
+    ${auto ? '<p class="small">Für Ihre Vorgaben sind alle passenden Bilder bewertet.</p>' : ''}`;
   $('openBook').onclick = showBook;
-  $('refine').onclick = () => { st.round++; st.plan = st.plan.concat(refineRound()); save(); show('swipe'); render(); warm(); };
+  $('refine').onclick = () => { show('swipe'); fill(); render(); };
+  if ($('editBau')) $('editBau').onclick = showBau;
 }
-
 // ---------- Lookbook ----------
 function showBook() {
   show('book');
@@ -252,7 +385,12 @@ function showBook() {
   const likes = st.votes.filter(v => v.v > 0).sort((a, b) => b.v - a.v);
   const imgsFor = (cat, n) => likes.filter(v => v.cat === cat).slice(0, n);
   const ext = v => ['fassade', 'dach', 'garten'].includes(v.cat);
-  const hero = likes.find(v => v.style === p1.id && ext(v)) || likes.find(ext) || likes[0];
+  const fits = v => !st.bau.set || (BYID[v.id] && bauMatch(BYID[v.id], st.bau, 1));
+  const hero = likes.find(v => v.style === p1.id && ext(v) && fits(v)) || likes.find(v => ext(v) && fits(v)) || likes[0];
+  const fp = facetPrefs(), sent = facetSentence(fp, p1.short), bs = bauSummary(st.bau);
+  const tops = fp.map(x => x.top && x.top.k);
+  const fmatch = v => v.f ? v.f.filter((x, i) => x === tops[i]).length : 0;
+  const fineImgs = likes.filter(v => v.v > 0 && fmatch(v) >= 2).sort((a, b) => fmatch(b) - fmatch(a) || b.v - a.v).slice(0, 3);
   const today = new Date().toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
   const used = new Map();
   const pic = (v, cls = '') => { if (!v) return ''; used.set(v.id, v); return `<figure class="${cls}"><img src="${esc(v.src)}" alt="${esc(v.title)}" referrerpolicy="no-referrer" loading="lazy"><figcaption>${esc(C[v.cat].label)} · ${v.v === 2 ? 'Favorit' : 'gefällt'}</figcaption></figure>`; };
@@ -270,7 +408,7 @@ function showBook() {
         <p class="kicker">${esc(c.group)} · ${esc(c.label)}</p>
         <h2>${esc(c.label)}</h2>
         <p class="stylechip" style="background:${ws.palette[2][0]}">${esc(ws.name)}${differs ? ` <span>– hier weicht Ihr Geschmack von „${esc(p1.short)}“ ab</span>` : ''}</p>
-        <p class="body">${esc(ws.t[c.id])}</p>
+        ${c.id === 'dach' && bs && st.bau.roofs.length ? `<p class="body"><b>Vorgabe: ${esc(bs.roof)}.</b> Deckung im Stil ${esc(ws.short)}: ${esc(DACH[ws.id].mat)}.</p>` : `<p class="body">${esc(ws.t[c.id])}</p>`}
         ${differs ? `<p class="body muted">Im Hauptstil wäre es: ${esc(p1.t[c.id])}</p>` : `<p class="body muted">Akzent aus Platz 2 (${esc(p2.short)}): ${esc(p2.t[c.id])}</p>`}
       </div>
     </section>`;
@@ -319,24 +457,28 @@ function showBook() {
       <div class="pics n2">${likes.filter(v => v.style === p1.id).slice(0, 2).map((v, k) => pic(v, k ? '' : 'big')).join('')}</div>
     </section>
 
+    ${sent ? `<section class="spread fine">
+      <div class="copy">
+        <p class="kicker">Feinschliff</p>
+        <h2>Ihre Feinheiten</h2>
+        <p class="lead">${esc(sent)}</p>
+        ${facetBlock(fp)}
+      </div>
+      <div class="pics n${fineImgs.length}">${fineImgs.map((v, k) => pic(v, k ? '' : 'big')).join('')}</div>
+    </section>` : ''}
+
     <section class="spread kaffee">
       <div>
-        <p class="kicker">Die Kaffeemühle in Ihrem Stil</p>
-        <h2>Ein Würfel mit Zeltdach – neu gelesen</h2>
-        <p class="body">Die Münchner Kaffeemühle ist ein nahezu quadratischer, zweigeschossiger Baukörper mit flachem Zelt- oder Walmdach. Ihre Stärke ist die ruhige, kompakte Form – sie verträgt sehr unterschiedliche Stilsprachen.</p>
+        <p class="kicker">${bs ? 'Ihr Haus · Rahmenbedingungen' : 'Die Kaffeemühle in Ihrem Stil'}</p>
+        <h2>${bs ? 'Ihr Haus in Ihrem Stil' : 'Ein Würfel mit Zeltdach – neu gelesen'}</h2>
+        ${bs ? `<dl class="facts"><div><dt>Dach</dt><dd>${esc(bs.roof)}</dd></div><div><dt>Geschosse</dt><dd>${esc(bs.floors)}</dd></div><div><dt>Kubatur</dt><dd>${esc(bs.body)}</dd></div><div><dt>Maße</dt><dd>${esc(bs.size)}</dd></div></dl>
+          <p class="body"><b>Dachdeckung:</b> ${esc(DACH[p1.id].mat)}.</p>`
+        : `<p class="body">Die Münchner Kaffeemühle ist ein nahezu quadratischer, zweigeschossiger Baukörper mit flachem Zelt- oder Walmdach. Ihre Stärke ist die ruhige, kompakte Form – sie verträgt sehr unterschiedliche Stilsprachen.</p>`}
         <p class="body big">${esc(p1.kaffee)}</p>
         <p class="body muted">Variante mit Platz 2: ${esc(p2.kaffee)}</p>
         <p class="small">Hinweis: Dachform, Dachneigung, Farbe und Material können durch Bebauungsplan oder Gestaltungssatzung vorgegeben sein – bitte mit Architekt und Lokalbaukommission abstimmen.</p>
       </div>
-      <svg viewBox="0 0 400 400" class="house big" aria-hidden="true">
-        <rect x="0" y="352" width="400" height="48" fill="var(--p1l)"/>
-        <polygon points="62,160 200,${p1.id === 'modern' || p1.id === 'midcentury' ? 128 : p1.id === 'alpin' ? 80 : 96} 338,160" fill="var(--p1d)"/>
-        <rect x="86" y="160" width="228" height="192" fill="var(--p1l)" stroke="var(--p1d)" stroke-width="2"/>
-        <g fill="var(--p1)">${p1.id === 'klassisch' ? '<rect x="86" y="250" width="228" height="6"/>' : ''}
-          <rect x="110" y="184" width="46" height="${p1.id === 'modern' ? 70 : 52}"/><rect x="177" y="184" width="46" height="${p1.id === 'modern' ? 70 : 52}"/><rect x="244" y="184" width="46" height="${p1.id === 'modern' ? 70 : 52}"/>
-          <rect x="110" y="276" width="46" height="62"/><rect x="244" y="276" width="46" height="62"/></g>
-        <rect x="181" y="278" width="38" height="74" fill="var(--p1d)"/>
-      </svg>
+      <div class="houses">${houseFor(p1, 'iso-l')}<div class="variants"><figure>${houseFor(p2, 'iso-s')}<figcaption>${esc(p2.short)}</figcaption></figure><figure>${houseFor(p3, 'iso-s')}<figcaption>${esc(p3.short)}</figcaption></figure></div></div>
     </section>
 
     <section class="spread divider"><p class="kicker">Kapitel 1</p><h2>Außen</h2><p class="body">Dach, Fassade, Fenster, Eingang und Garten – der erste Eindruck Ihres Hauses.</p></section>
@@ -402,15 +544,16 @@ function showBook() {
 
 function briefing(r) {
   const [a, b, c] = r.map(x => S[x.id]);
+  const bs = bauSummary(st.bau), fp = facetPrefs(), sent = facetSentence(fp, a.short);
   const lines = [
     'STILBRIEFING – Neubau Einfamilienhaus (Kaffeemühle), München',
     `Hauptstil: ${a.name} (${r[0].pct}% Match) – ${a.tagline}`,
     `Platz 2: ${b.name} (${r[1].pct}%)  ·  Platz 3: ${c.name} (${r[2].pct}%)`,
     `Mischung: 70 / 20 / 10  ·  Basis ${rated().length} bewertete Fotos`,
-    '',
-    'Kaffeemühle: ' + a.kaffee,
-    '',
   ];
+  if (sent) lines.push('Feinheiten: ' + sent);
+  if (bs) lines.push('', `Baurecht: ${bs.roof} · ${bs.floors} · ${bs.body}`, `Grundriss: ${bs.size}`, `Dachdeckung (${a.short}): ${DACH[a.id].mat}`);
+  lines.push('', 'Kaffeemühle: ' + a.kaffee, '');
   for (const cat of CATS) {
     const w = ranking(cat.id)[0], s = w.s > 0 ? S[w.id] : a;
     lines.push(`${cat.label} [${s.short}]: ${s.t[cat.id]}`);
@@ -425,22 +568,29 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add
 
 // ---------- Ereignisse ----------
 function start() {
-  if (!st.plan.length && !st.votes.length) { st.plan = roundOne(); save(); }
-  show('swipe'); render(); warm();
+  if (!st.bauDone) { showBau(); return; }
+  show('swipe'); fill(); render();
 }
 function initIntro() {
-  if (!Object.keys(BYCELL).length) { $('start').disabled = true; $('start').textContent = 'Bilder werden gerade kuratiert …'; return; }
+  if (!ALL.length) { $('start').disabled = true; $('start').textContent = 'Bilder werden gerade kuratiert …'; return; }
   const has = st.votes.length > 0;
   $('resume').hidden = !has; $('reset').hidden = !has;
   $('start').textContent = has ? 'Profil ansehen' : 'Los geht’s';
-  $('start').onclick = () => has && !st.plan.length ? showResult(true) : has ? showResult(false) : start();
-  if (!has) { if (!st.plan.length) { st.plan = roundOne(); save(); } warm(); } // schon während des Lesens vorladen
+  $('start').onclick = () => has ? showResult(false) : start();
+  const bs = bauSummary(st.bau);
+  $('bauInfo').hidden = !st.bauDone;
+  $('bauInfo').innerHTML = bs ? `${houseFor(S.klassisch, 'iso-xs')}<span><b>Baurecht:</b> ${esc(bs.roof)} · ${esc(bs.floors)}</span><button class="btn link" id="bauEdit">ändern</button>`
+    : `<span><b>Baurecht:</b> keine Vorgaben</span><button class="btn link" id="bauEdit">festlegen</button>`;
+  if ($('bauEdit')) $('bauEdit').onclick = showBau;
+  if (st.bauDone && !has) fill(); // schon während des Lesens vorladen
 }
-$('resume').onclick = start;
-$('reset').onclick = () => { st = fresh(); st.plan = roundOne(); save(); initIntro(); toast('Neu gestartet.'); };
-$('home').onclick = $('home2').onclick = () => { show('intro'); initIntro(); };
+$('resume').onclick = () => { show('swipe'); fill(); render(); };
+$('reset').onclick = () => { const bau = st.bau, done = st.bauDone; st = fresh(); st.bau = bau; st.bauDone = done; rebuildPools(); save(); initIntro(); toast('Bewertungen zurückgesetzt – Ihre Baurecht-Angaben bleiben erhalten.'); };
+$('home').onclick = $('home2').onclick = $('home3').onclick = () => { show('intro'); initIntro(); };
+$('bauGo').onclick = () => applyBau(true);
+$('bauNone').onclick = () => applyBau(false);
 $('toProfile').onclick = () => showResult(false);
-$('backSwipe').onclick = () => { if (!st.plan.length) { st.plan = refineRound(); save(); } show('swipe'); render(); warm(); };
+$('backSwipe').onclick = () => { show('swipe'); fill(); render(); };
 $('bookBack').onclick = () => showResult(false);
 $('printBook').onclick = () => window.print();
 $('bNope').onclick = () => vote(-1);
@@ -454,7 +604,7 @@ addEventListener('keydown', e => {
   if (k !== undefined) { e.preventDefault(); vote(k); }
   else if (e.key === 'z' || e.key === 'Backspace') { e.preventDefault(); undo(); }
 });
-// alte Planeinträge ohne Bild-Promise nach Reload sauber halten
-st.plan.forEach(p => { if (p.dead) delete p.dead; });
+st.plan = st.plan.filter(p => BYID[p.id]);
+rebuildPools();
 initIntro();
 }

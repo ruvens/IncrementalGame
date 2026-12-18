@@ -18,12 +18,13 @@
     <div class="intro-text">
       <p class="kicker">Neubau Einfamilienhaus · Kaffeemühle · München</p>
       <h1>Welcher Stil<br>wird Ihr Zuhause?</h1>
-      <p class="lead">Wischen Sie durch echte Fotos aus elf Kategorien – vom Dach bis zum Bad. Nach rund 90 Bildern kennt der Stilfinder Ihren Stil, Ihren Platz&nbsp;2 und&nbsp;3 und erstellt ein Lookbook, das Sie Ihrem Architekten in die Hand drücken können.</p>
+      <p class="lead">Wischen Sie durch echte Fotos aus elf Kategorien – vom Dach bis zum Bad. Zuerst skizzieren Sie in einer Minute, was der Bebauungsplan erlaubt – dann zeigt der Stilfinder nur Häuser, die Sie so auch bauen dürfen. Er tastet sich in drei Phasen von der groben Richtung zu den Details vor und erstellt nach rund 60 Bildern ein Lookbook für Ihren Architekten.</p>
       <div class="intro-actions">
         <button id="start" class="btn primary">Los geht’s</button>
         <button id="resume" class="btn ghost" hidden>Weitermachen</button>
         <button id="reset" class="btn link" hidden>Neu beginnen</button>
       </div>
+      <p class="bau-info" id="bauInfo" hidden></p>
       <ul class="how">
         <li><b>→</b> gefällt mir</li>
         <li><b>←</b> gefällt mir nicht</li>
@@ -52,17 +53,39 @@
   </div>
 </section>
 
+<!-- Baurecht -->
+<section id="bau" class="screen" hidden>
+  <header class="bar">
+    <button class="brand" id="home3" title="Zur Startseite">Stilfinder</button>
+    <p class="bar-step">Schritt 1 von 2 · Baurecht</p>
+    <button class="btn small" id="bauNone">Überspringen</button>
+  </header>
+  <div class="bau-wrap">
+    <div class="bau-head">
+      <p class="kicker">Bebauungsplan & Rahmenbedingungen</p>
+      <h1>Was dürfen Sie bauen?</h1>
+      <p class="lead">Grundriss grob aufziehen, Geschosse und Dachform antippen. Häuser mit Dachformen, die der Plan nicht erlaubt, zeigt der Stilfinder dann gar nicht erst.</p>
+    </div>
+    <div id="bauUi"></div>
+    <div class="bau-foot">
+      <p id="bauCount" class="bau-count"></p>
+      <button class="btn primary" id="bauGo">Weiter zum Wischen</button>
+    </div>
+  </div>
+</section>
+
 <!-- Wischen -->
 <section id="swipe" class="screen" hidden>
   <header class="bar">
     <button class="brand" id="home" title="Zur Startseite">Stilfinder</button>
-    <div class="progress" id="progress" aria-label="Fortschritt je Kategorie"></div>
+    <div class="progress" id="progress" aria-label="Fortschritt in drei Phasen"></div>
     <button id="toProfile" class="btn small" disabled>Profil</button>
   </header>
   <div class="stage">
     <div class="cat-head">
       <h2 id="catLabel">Fassade</h2>
       <p id="catHint">Material, Farbe, Gliederung</p>
+      <p id="phaseMsg" class="phase-msg"></p>
     </div>
     <div class="deck" id="deck">
       <div class="loading" id="loading"><div class="spinner"></div><p id="loadMsg">Bilder werden geladen …</p></div>
@@ -104,6 +127,7 @@
 
 <script src="data.js"></script>
 <script src="images.js"></script>
+<script src="bau.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
