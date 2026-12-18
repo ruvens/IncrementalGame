@@ -1,6 +1,6 @@
-// Stilfinder – Logik: Bildsuche, Wischen, Profil und Lookbook.
+// Stilfinder – Logik: Bildauswahl, Wischen, Profil und Lookbook.
 {
-const KEY = 'stilfinder.v1';
+const KEY = 'stilfinder.v2';
 const PER_CAT = STYLES.length;          // Runde 1: jeder Stil einmal pro Kategorie
 const MIN_READY = 66;                  // so viele Bewertungen schalten das Profil frei
 const MIN_PER_CAT = 5;
@@ -20,7 +20,7 @@ function roundOne() {
   // Kategorien abwechseln, damit es nicht monoton wird; pro Kategorie jeder Stil einmal.
   const perCat = Object.fromEntries(CATS.map(c => [c.id, shuffle(STYLES.map(s => s.id))]));
   const plan = [];
-  for (let r = 0; r < PER_CAT; r++) for (const c of shuffle(CATS.map(c => c.id))) plan.push({ cat: c, style: perCat[c][r] });
+  for (let r = 0; r < PER_CAT; r++) for (const c of shuffle(CATS.map(c => c.id))) if (hasCell(perCat[c][r], c)) plan.push({ cat: c, style: perCat[c][r] });
   return plan;
 }
 function refineRound() {
@@ -30,64 +30,20 @@ function refineRound() {
   for (const c of CATS) {
     const cw = ranking(c.id)[0].id;
     const set = [...new Set([...top, cw])];
-    for (const s of set) plan.push({ cat: c.id, style: s });
+    for (const s of set) if (hasCell(s, c.id)) plan.push({ cat: c.id, style: s });
   }
   return shuffle(plan);
 }
 
-// ---------- Bildsuche (Openverse, Fallback Wikimedia Commons) ----------
-const inflight = {};
-let lastReq = 0, ovBlocked = false;
-const wait = ms => new Promise(r => setTimeout(r, ms));
-async function pace() { const d = lastReq + 1600 - Date.now(); lastReq = Math.max(Date.now(), lastReq + 1600); if (d > 0) await wait(d); }
-
-function pool(style, cat) {
-  const k = style + '|' + cat;
-  if (st.pool[k]) return Promise.resolve(st.pool[k]);
-  if (!inflight[k]) inflight[k] = fetchPool(style, cat).then(list => { st.pool[k] = list; save(); delete inflight[k]; return list; });
-  return inflight[k];
-}
-async function fetchPool(style, cat) {
-  const q = S[style].q[cat];
-  let list = [];
-  if (!ovBlocked) {
-    try { await pace(); list = await openverse(q); } catch (e) { if (e.status === 429 || e.status === 401) ovBlocked = true; }
-  }
-  if (list.length < 4) {
-    try { list = list.concat(await commons(q)); } catch { /* beide Quellen leer */ }
-  }
-  return list;
-}
-async function openverse(q) {
-  const u = 'https://api.openverse.org/v1/images/?page_size=20&mature=false&category=photograph&q=' + encodeURIComponent(q);
-  const r = await fetch(u);
-  if (!r.ok) throw Object.assign(new Error('openverse'), { status: r.status });
-  const d = await r.json();
-  return (d.results || [])
-    .filter(x => x.url && (!x.width || x.width >= 640) && (!x.width || !x.height || (x.width / x.height > 0.55 && x.width / x.height < 2.3)))
-    .map(x => ({
-      id: 'ov:' + x.id, src: x.url, alt: x.thumbnail,
-      title: x.title || '', creator: x.creator || 'unbekannt',
-      license: ((x.license || '').toUpperCase() === 'CC0' ? 'CC0' : (x.license || '').toLowerCase() === 'pdm' ? 'Public Domain' : 'CC ' + (x.license || '').toUpperCase() + ' ' + (x.license_version || '')).trim(),
-      link: x.foreign_landing_url || x.url, source: x.source || 'openverse',
-    }));
-}
-async function commons(q) {
-  const u = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=20'
-    + '&prop=imageinfo&iiprop=url|size|extmetadata&iiurlwidth=1280&gsrsearch=' + encodeURIComponent(q + ' filetype:bitmap');
-  const r = await fetch(u);
-  if (!r.ok) throw new Error('commons');
-  const d = await r.json();
-  const strip = h => { const t = document.createElement('div'); t.innerHTML = h || ''; return t.textContent.trim(); };
-  return Object.values(d.query?.pages || {})
-    .map(p => ({ p, i: p.imageinfo?.[0] }))
-    .filter(({ i }) => i && i.thumburl && i.width >= 800 && i.width / i.height > 0.55 && i.width / i.height < 2.3)
-    .map(({ p, i }) => ({
-      id: 'wc:' + p.pageid, src: i.thumburl, alt: i.url,
-      title: p.title.replace(/^File:|\.\w+$/g, ''), creator: strip(i.extmetadata?.Artist?.value).slice(0, 80) || 'unbekannt',
-      license: strip(i.extmetadata?.LicenseShortName?.value) || 'siehe Quelle', link: i.descriptionurl, source: 'Wikimedia Commons',
-    }));
-}
+// ---------- Bilder: fest kuratiertes Set aus images.js (Pinterest-Pins) ----------
+const BYCELL = {};
+for (const im of (typeof IMAGES !== 'undefined' ? IMAGES : [])) (BYCELL[im.style + '|' + im.cat] ||= []).push({
+  id: im.id, src: im.src, alt: im.src.replace('/736x/', '/564x/'), title: im.title || '',
+  creator: im.by || 'via Pinterest', license: 'Rechte beim Urheber', link: im.link, source: 'Pinterest',
+});
+for (const k in BYCELL) shuffle(BYCELL[k]);
+const hasCell = (style, cat) => (BYCELL[style + '|' + cat] || []).length > 0;
+function pool(style, cat) { return Promise.resolve(BYCELL[style + '|' + cat] || []); }
 
 // Bild für einen Planeintrag auswählen und vorladen
 const preloaded = {};
@@ -217,7 +173,7 @@ function cardHtml(img, cls) {
   return `<div class="card ${cls}">
     <img src="${esc(img.src)}" alt="${esc(img.title)}" referrerpolicy="no-referrer" draggable="false">
     <span class="stamp like">Ja</span><span class="stamp nope">Nein</span><span class="stamp love">Liebe</span>
-    <a class="credit" href="${esc(img.link)}" target="_blank" rel="noopener">Foto: ${esc(img.creator)} · ${esc(img.license)}</a>
+    <a class="credit" href="${esc(img.link)}" target="_blank" rel="noopener">Pin ansehen · ${esc(img.creator)}</a>
   </div>`;
 }
 function bindDrag(card) {
@@ -430,7 +386,7 @@ function showBook() {
     <section class="spread credits">
       <p class="kicker">Bildnachweise</p>
       <h2>Fotografinnen und Fotografen</h2>
-      <p class="small">Alle Fotos stammen aus Openverse bzw. Wikimedia Commons und stehen unter den genannten Lizenzen. Die Rechte liegen bei den Urhebern.</p>
+      <p class="small">Alle Bilder stammen von öffentlichen Pinterest-Boards und sind mit dem jeweiligen Pin verlinkt. Die Rechte liegen bei den jeweiligen Urhebern; das Lookbook ist nur für den privaten Gebrauch bestimmt.</p>
       <ol>${[...used.values()].map(v => `<li><a href="${esc(v.link)}" target="_blank" rel="noopener">${esc(v.title || 'Foto')}</a> – ${esc(v.creator)}, ${esc(v.license)} (${esc(v.source)})</li>`).join('')}</ol>
     </section>
   </div>`;
@@ -466,6 +422,7 @@ function start() {
   show('swipe'); render(); warm();
 }
 function initIntro() {
+  if (!Object.keys(BYCELL).length) { $('start').disabled = true; $('start').textContent = 'Bilder werden gerade kuratiert …'; return; }
   const has = st.votes.length > 0;
   $('resume').hidden = !has; $('reset').hidden = !has;
   $('start').textContent = has ? 'Profil ansehen' : 'Los geht’s';
