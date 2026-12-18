@@ -273,3 +273,4 @@ button{font:inherit;color:inherit;cursor:pointer}
 .variants figcaption{font-size:12px;color:var(--mute);font-weight:600}
 .lookbook .kaffee .facts div{border-color:color-mix(in srgb,currentColor 20%,transparent)}
 @media(max-width:560px){.progress .ph b{visibility:hidden}.progress .ph.on b{visibility:visible;overflow:visible;text-overflow:clip}}
+.done-note{background:var(--acc);color:#fff;border-radius:6px;padding:14px 18px;font-weight:600;margin:0 0 28px}

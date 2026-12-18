@@ -1,9 +1,14 @@
 // Stilfinder – Logik: Baurecht-Filter, adaptive Bildauswahl in drei Phasen, Profil und Lookbook.
 {
 const KEY = 'stilfinder.v3';
-const P1_N = 24;        // Phase 1 „Orientierung“: grob alle Stile kennenlernen
-const READY_N = 60;     // Phase 2 „Eingrenzen“ endet hier – Profil bereit
-const FINE_N = 30;      // Phase 3 „Feinschliff“: Details in den Spitzenstilen
+const P1_N = 24;        // Phase 1 „Orientierung“: grob alle Stile kennenlernen (3 Bilder je Stil)
+// Phase 2 „Eingrenzen“ endet dynamisch, sobald die Spitzenstile feststehen – frühestens/spätestens nach:
+const MIN_READY = 36, MAX_READY = 72;
+// Phase 3 „Feinschliff“ endet dynamisch, sobald die Feinheiten stabil sind – frühestens/spätestens nach:
+const FINE_MIN = 8, FINE_MAX = 20;
+const MAX_N = 100;      // harte Obergrenze: danach ist immer Schluss
+const MORE = 15;        // „Weiter wischen“ nach dem Ende: so viele Bilder zusätzlich
+const STABLE_TOP = 10, STABLE_FACET = 8;
 const LOOK = 3;         // Karten im Voraus auswählen und laden
 const MIN_CAT_IMGS = 8; // so viele Bilder je Kategorie, bevor der Baurecht-Filter gelockert wird
 const $ = id => document.getElementById(id);
@@ -54,7 +59,7 @@ function rebuildPools() {
   // geplante Karten verwerfen, die nicht mehr zum Baurecht passen
   st.plan = st.plan.filter(p => (POOL[p.style + '|' + p.cat] || []).some(im => im.id === p.id));
 }
-const need = cat => Math.min(4, CATN[cat] || 0);
+const need = cat => Math.min(3, CATN[cat] || 0);
 const planned = () => new Set(st.plan.map(p => p.id));
 function avail(style, cat, taken) {
   return (POOL[style + '|' + cat] || []).filter(im => !taken.has(im.id));
@@ -75,27 +80,65 @@ function preload(img) {
 
 // ---------- Bewertung ----------
 const rated = () => st.votes.filter(v => v.v !== 0);
-function ranking(cat) {
-  const acc = Object.fromEntries(STYLES.map(s => [s.id, { s: 0, n: 0, love: 0, like: 0, nope: 0 }]));
-  for (const v of st.votes) {
+function ranking(cat, votes = st.votes) {
+  const acc = Object.fromEntries(STYLES.map(s => [s.id, { s: 0, q: 0, n: 0, love: 0, like: 0, nope: 0 }]));
+  for (const v of votes) {
     if (!v.v || (cat && v.cat !== cat)) continue;
-    const a = acc[v.style]; a.s += v.v; a.n++;
+    const a = acc[v.style]; a.s += v.v; a.q += v.v * v.v; a.n++;
     if (v.v === 2) a.love++; else if (v.v === 1) a.like++; else a.nope++;
   }
   return STYLES.map(s => {
     const a = acc[s.id], aff = a.s / (a.n + 1.5);
-    return { id: s.id, ...a, aff, pct: Math.round(clamp((aff + 1) / 3) * 100) };
+    const vr = a.n > 1 ? Math.max(0.5, a.q / a.n - (a.s / a.n) ** 2) : 1.5; // Streuung der Urteile
+    return { id: s.id, ...a, aff, se: Math.sqrt(vr / (a.n + 1.5)), pct: Math.round(clamp((aff + 1) / 3) * 100) };
   }).sort((x, y) => y.aff - x.aff || y.love - x.love);
 }
 function perCat() { const m = Object.fromEntries(CATS.map(c => [c.id, 0])); rated().forEach(v => m[v.cat]++); return m; }
-function ready() { const pc = perCat(); return rated().length >= READY_N && CATS.every(c => pc[c.id] >= need(c.id)); }
+const covered = () => { const pc = perCat(); return CATS.every(c => pc[c.id] >= need(c.id)); };
+// Trennschärfe: Abstand zwischen Platz 3 und 4 in Standardfehlern – ab ca. 1 ist die Top 3 belastbar
+const sepScore = (r = ranking()) => (r[2].aff - r[3].aff) / Math.hypot(r[2].se, r[3].se);
+// Wie viele der letzten Bewertungen am Ergebnis nichts mehr geändert haben
+function stableFor(key, max = 30) {
+  const vs = rated(), now = key(vs); let k = 0;
+  while (k < Math.min(max, vs.length - 1) && key(vs.slice(0, vs.length - k - 1)) === now) k++;
+  return k;
+}
+const topKey = vs => { const r = ranking(null, vs); return r[0].id + '|' + r.slice(0, 3).map(x => x.id).sort().join(','); };
+const facetKey = vs => facetPrefs(vs).map(x => x.top ? x.top.k : '-').join('|');
+// Dynamisches Ende: Phase 2 endet, wenn Spitzenreiter und Top 3 stabil und klar getrennt sind;
+// Phase 3 endet, wenn sich die Feinheiten nicht mehr ändern. Harte Grenzen sichern ein Ende.
+function checkReady() {
+  const n = rated().length;
+  if (st.readyAt && n < st.readyAt) st.readyAt = 0; // nach Rücknahme
+  if (st.doneAt && n < st.doneAt) st.doneAt = 0;
+  if (!st.readyAt && n >= MIN_READY) {
+    const stab = stableFor(topKey), sep = sepScore();
+    if (n >= MAX_READY || (covered() && ((stab >= STABLE_TOP && sep >= 0.8) || stab >= STABLE_TOP + 6))) st.readyAt = n;
+  }
+  if (n >= MAX_N) { st.readyAt ||= n; st.doneAt ||= n; }
+  if (st.readyAt && !st.doneAt) {
+    const f = n - st.readyAt;
+    if (f >= FINE_MAX || (f >= FINE_MIN && stableFor(facetKey) >= STABLE_FACET)) st.doneAt = n;
+  }
+}
+const ready = () => !!st.readyAt;
 function phase() { const n = rated().length; return n < P1_N ? 1 : ready() ? 3 : 2; }
 function confidence() {
-  const r = ranking(), n = rated().length;
-  const gap = r[0].aff - r[3].aff;
-  if (n >= READY_N + 20 && gap > 0.5) return ['hoch', 'Ihr Profil ist klar und gut abgesichert.'];
-  if (n >= READY_N && gap > 0.3) return ['gut', 'Das Profil ist aussagekräftig. Der Feinschliff schärft die Details.'];
-  return ['vorläufig', 'Die Spitzenstile liegen eng beieinander – weiter wischen macht das Profil sicherer.'];
+  const r = ranking(), sep = sepScore(r), stab = stableFor(topKey);
+  if (st.doneAt && sep >= 1 && stab >= STABLE_TOP) return ['hoch', 'Ihr Profil ist klar und gut abgesichert.'];
+  if (ready() && (sep >= 0.6 || stab >= STABLE_TOP)) return ['gut', 'Das Profil ist aussagekräftig.'];
+  return ['vorläufig', 'Die Spitzenstile liegen eng beieinander – ein paar Bilder mehr machen das Profil sicherer.'];
+}
+// noch ca. so viele Bilder bis zum Profil bzw. bis zum Ende des Feinschliffs
+function remaining() {
+  const n = rated().length;
+  if (!ready()) {
+    const est = Math.max(MIN_READY - n, STABLE_TOP - (n >= P1_N ? stableFor(topKey) : 0), 1);
+    return Math.min(est, MAX_READY - n);
+  }
+  if (st.doneAt) return 0;
+  const f = n - st.readyAt;
+  return Math.max(1, Math.min(FINE_MAX - f, Math.max(FINE_MIN - f, STABLE_FACET - stableFor(facetKey))));
 }
 function focusStyles() {
   const r = ranking();
@@ -123,7 +166,7 @@ function pick() {
   let style, cat;
   // Kategorien, die noch zu wenig Bewertungen haben, gezielt nachholen (mit dem bestplatzierten Stil, der dort Bilder hat)
   const gap = CATS.map(c => c.id).filter(c => pc[c] + st.plan.filter(p => p.cat === c).length < need(c));
-  const due = gap.length && ph === 2 && (n % 3 === 1 || rated().length >= READY_N - 2 * gap.length);
+  const due = gap.length && ph === 2 && (n % 3 === 1 || rated().length >= MIN_READY - 2 * gap.length);
   if (due) {
     cat = gap.sort((a, b) => (pc[a] - need(a)) - (pc[b] - need(b)))[0];
     style = r.map(x => x.id).find(s => avail(s, cat, taken).length);
@@ -195,10 +238,18 @@ function vote(v) {
 }
 let busy = false;
 function afterVote() {
+  const wasReady = ready();
+  checkReady(); save();
+  const n = rated().length;
   if (!st.plan.length) { showResult(true); return; }
+  // Ende erreicht (oder die zusätzlichen Bilder nach „Weiter wischen“ sind bewertet): Profil zeigen
+  if (st.doneAt && n >= Math.max(st.doneAt, st.moreTo || 0)) { showResult('done'); return; }
   render();
-  if (ready() && !st.readyShown) { st.readyShown = true; save(); toast('Ihr Profil ist bereit. Jetzt folgt der Feinschliff in Ihren Spitzenstilen – oder tippen Sie oben auf „Profil“.'); }
-  if (rated().length >= READY_N + FINE_N && !st.fineShown) { st.fineShown = true; save(); toast('Feinschliff abgeschlossen – Ihr Lookbook ist jetzt besonders genau.'); }
+  if (ready() && !wasReady) toast(`Ihre Stilrichtung steht nach ${n} Bildern fest. Zum Schluss ein paar Bilder Feinschliff in ${focusStyles().map(id => S[id].short).join(' & ')}.`);
+}
+function keepSwiping() {
+  if (st.doneAt) st.moreTo = rated().length + MORE;
+  save(); show('swipe'); fill(); render();
 }
 function undo() {
   const last = st.votes.pop();
@@ -211,10 +262,10 @@ function undo() {
 }
 
 // Feinheiten: welche Facetten-Ausprägungen innerhalb der Spitzenstile gefallen
-function facetPrefs() {
-  const focus = new Set(ranking().slice(0, 3).map(x => x.id));
-  let vs = rated().filter(v => v.f && focus.has(v.style));
-  if (vs.length < 12) vs = rated().filter(v => v.f);
+function facetPrefs(all = rated()) {
+  const focus = new Set(ranking(null, all).slice(0, 3).map(x => x.id));
+  let vs = all.filter(v => v.f && focus.has(v.style));
+  if (vs.length < 12) vs = all.filter(v => v.f);
   return FACETS.map((F, i) => {
     const acc = {};
     for (const v of vs) { const a = acc[v.f[i]] ||= { s: 0, n: 0 }; a.s += v.v; a.n++; }
@@ -244,15 +295,18 @@ function render() {
   $('catLabel').textContent = C[item.cat].label;
   $('catHint').textContent = C[item.cat].hint;
   const n = rated().length, ph = phase();
-  const fills = [n / P1_N, (n - P1_N) / (READY_N - P1_N), (n - READY_N) / FINE_N].map(clamp);
-  if (ph === 2 && fills[1] >= 1) fills[1] = 0.97; // fehlende Kategorien werden noch nachgeholt
+  const left = remaining();
+  const p2 = ready() ? 1 : n < P1_N ? 0 : Math.min(0.95, (n - P1_N) / (n - P1_N + left));
+  const p3 = !ready() ? 0 : st.doneAt ? 1 : (n - st.readyAt) / (n - st.readyAt + left);
+  const fills = [n / P1_N, p2, p3].map(clamp);
   $('progress').innerHTML = PHASES.map(([name], i) => `<div class="ph ${i + 1 === ph ? 'on' : i + 1 < ph ? 'done' : ''}"><span><i style="width:${fills[i] * 100}%"></i></span><b>${name}</b></div>`).join('');
   const r = ranking();
   const msg = ph === 1 ? PHASES[0][1]
     : ph === 2 ? `Im Rennen: ${r.slice(0, 4).map(x => S[x.id].short).join(' · ')}`
     : `Details in ${focusStyles().map(id => S[id].short).join(' & ')}: Licht, Farbe, Material, Charakter`;
   $('phaseMsg').textContent = msg;
-  $('count').textContent = `${n} bewertet` + (ready() ? ' · Profil bereit' : ` · Profil ab ${READY_N}`);
+  $('count').textContent = `${n} bewertet · ` + (st.doneAt ? 'Profil fertig – Sie wischen freiwillig weiter'
+    : ready() ? `Profil bereit · Feinschliff noch ${left === 1 ? 'ein Bild' : `ca. ${left} Bilder`}` : `Profil ${left === 1 ? 'nach dem nächsten Bild' : `in ca. ${left} Bildern`}`);
   $('toProfile').disabled = !ready();
   $('bUndo').disabled = !st.votes.length;
 
@@ -340,12 +394,14 @@ function facetBlock(fp) {
 function showResult(auto) {
   if (!rated().length) { show('swipe'); render(); return; }
   show('result');
+  $('toast').classList.remove('on');
   const r = ranking(), [conf, confText] = confidence(), fp = facetPrefs(), ph = phase();
   const best = styleId => st.votes.filter(v => v.style === styleId && v.v > 0).sort((a, b) => b.v - a.v)[0];
   const medal = ['Ihr Stil', 'Platz 2', 'Platz 3'];
   const sent = facetSentence(fp, S[r[0].id].short);
   const bs = bauSummary(st.bau);
   $('resultBody').innerHTML = `
+    ${auto === 'done' ? `<p class="done-note">Fertig! Nach ${rated().length} Bildern hat sich Ihr Ergebnis nicht mehr verändert – mehr Bilder würden es kaum noch verschieben.</p>` : ''}
     <div class="res-head">
       <p class="kicker">Ihr Stilprofil · ${rated().length} Bewertungen · Sicherheit ${esc(conf)}</p>
       <h1>${esc(S[r[0].id].name)}</h1>
@@ -363,7 +419,7 @@ function showResult(auto) {
       <div class="row ${i < 3 ? 'top' : ''}"><span>${esc(S[x.id].name)}</span><div class="track"><i style="width:${x.pct}%"></i></div><b>${x.pct}%</b>
       <small>${x.love}★ ${x.like}♥ ${x.nope}✕</small></div>`).join('')}</div>
     <h2 class="sec">Ihre Feinheiten</h2>
-    ${sent ? `<p class="lead">${esc(sent)}</p>` : '<p class="small">Noch zu wenige Bewertungen für Details – der Feinschliff nach Bild 60 ergänzt das.</p>'}
+    ${sent ? `<p class="lead">${esc(sent)}</p>` : '<p class="small">Noch zu wenige Bewertungen für Details – der Feinschliff am Ende ergänzt das.</p>'}
     ${facetBlock(fp)}
     <h2 class="sec">Nach Kategorie</h2>
     <div class="catgrid">${CATS.map(c => { const w = ranking(c.id)[0]; return `
@@ -371,11 +427,11 @@ function showResult(auto) {
     ${bs ? `<div class="res-bau">${houseFor(S[r[0].id], 'iso-m')}<div><p class="kicker">Baurecht</p><p><b>${esc(bs.roof)}</b><br>${esc(bs.floors)} · ${esc(bs.body)}</p><button class="btn link" id="editBau">Vorgaben ändern</button></div></div>` : ''}
     <div class="res-actions">
       <button class="btn primary" id="openBook">Lookbook erstellen</button>
-      <button class="btn ghost" id="refine">${ph < 3 ? 'Weiter wischen' : 'Feinschliff fortsetzen'}</button>
+      <button class="btn ghost" id="refine">${st.doneAt ? `${MORE} Bilder mehr für mehr Sicherheit` : ph < 3 ? 'Weiter wischen' : 'Feinschliff abschließen'}</button>
     </div>
-    ${auto ? '<p class="small">Für Ihre Vorgaben sind alle passenden Bilder bewertet.</p>' : ''}`;
+    ${auto === true ? '<p class="small">Für Ihre Vorgaben sind alle passenden Bilder bewertet.</p>' : ''}`;
   $('openBook').onclick = showBook;
-  $('refine').onclick = () => { show('swipe'); fill(); render(); };
+  $('refine').onclick = keepSwiping;
   if ($('editBau')) $('editBau').onclick = showBau;
 }
 // ---------- Lookbook ----------
@@ -584,13 +640,13 @@ function initIntro() {
   if ($('bauEdit')) $('bauEdit').onclick = showBau;
   if (st.bauDone && !has) fill(); // schon während des Lesens vorladen
 }
-$('resume').onclick = () => { show('swipe'); fill(); render(); };
+$('resume').onclick = keepSwiping;
 $('reset').onclick = () => { const bau = st.bau, done = st.bauDone; st = fresh(); st.bau = bau; st.bauDone = done; rebuildPools(); save(); initIntro(); toast('Bewertungen zurückgesetzt – Ihre Baurecht-Angaben bleiben erhalten.'); };
 $('home').onclick = $('home2').onclick = $('home3').onclick = () => { show('intro'); initIntro(); };
 $('bauGo').onclick = () => applyBau(true);
 $('bauNone').onclick = () => applyBau(false);
 $('toProfile').onclick = () => showResult(false);
-$('backSwipe').onclick = () => { show('swipe'); fill(); render(); };
+$('backSwipe').onclick = keepSwiping;
 $('bookBack').onclick = () => showResult(false);
 $('printBook').onclick = () => window.print();
 $('bNope').onclick = () => vote(-1);
@@ -606,5 +662,6 @@ addEventListener('keydown', e => {
 });
 st.plan = st.plan.filter(p => BYID[p.id]);
 rebuildPools();
+checkReady(); save();
 initIntro();
 }
